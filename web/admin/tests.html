@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tests</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="admin.css">
+<style>
+  .kinds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .kind { display: grid; gap: 4px; text-align: left; padding: 12px 14px; border: 0; border-radius: 16px; background: #fff; box-shadow: inset 0 0 0 1.5px var(--line); cursor: pointer; font: 600 15px var(--text); color: var(--ink); }
+  .kind.on { box-shadow: inset 0 0 0 2.5px var(--ink); background: var(--sun-soft); }
+  .form textarea { width: 100%; font: 500 16px var(--text); padding: 12px 14px; border-radius: 14px; border: 0; box-shadow: inset 0 0 0 1.5px var(--line); background: #fff; color: var(--ink); resize: vertical; min-height: 70px; }
+  .qrow { display: grid; grid-template-columns: 28px 1fr auto; gap: 6px 8px; align-items: center; }
+  .qrow .expect { grid-column: 2; font-size: 14px; padding: 9px 12px; }
+  .qrow b { color: var(--muted); text-align: right; }
+  .studs { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+  .stud { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 12px; background: var(--bg); font-weight: 600; font-size: 15px; cursor: pointer; }
+  .stud input { width: 18px; height: 18px; accent-color: var(--ink); box-shadow: none; padding: 0; }
+  .tests { display: grid; gap: 12px; }
+  .test { display: grid; gap: 6px; padding: 16px 18px; border-radius: 18px; background: var(--card); box-shadow: var(--shadow); }
+  .test .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .test .acts { display: flex; gap: 6px; }
+  .stack2 { display: grid; gap: 20px; }
+  @media (max-width: 760px) { .kinds { grid-template-columns: 1fr; } }
+</style></head>
+<body><div class="app"><nav class="side" id="side"></nav><main class="main" id="main"></main></div>
+<script type="module">
+import { api, el, gradeLabel, icon, shell, toast } from './admin.js';
+
+const KINDS = [
+  ['basic', 'Basic', 'Questions from a lesson, like present or past tense'],
+  ['scenario', 'Scenario based', 'A situation to talk about, like ordering food'],
+  ['custom', 'Custom', 'Write your own questions'],
+];
+const KIND_NAME = { basic: 'Basic', scenario: 'Scenario', custom: 'Custom' };
+const main = shell('tests');
+const list = el('div', { class: 'tests' });
+const panel = el('section', { class: 'card' });
+let classes = [], lessons = [];
+const blank = () => ({ id: null, kind: 'basic', class_id: classes[0]?.id, title: '', lesson_id: lessons[0]?.id, scenario: '', questions: [{ prompt: '', answer: '' }], picked: new Set(), people: [] });
+let s = blank();
+
+main.append(
+  el('div', { class: 'top' }, el('div', {}, el('h1', {}, 'Tests'), el('p', { class: 'sub' }, 'Make a test for a class, then choose it when you start the tutor.'))),
+  el('div', { class: 'stack2' }, panel, el('section', {}, list)));
+
+const field = (label, control) => el('label', {}, label, control);
+
+async function pickClass(id) {
+  s.class_id = id;
+  s.picked = new Set();
+  s.people = id ? (await api(`/classes/${id}/students`)).students : [];
+}
+
+async function fillFromLesson() {
+  if (!s.lesson_id) return;
+  s.questions = (await api(`/lessons/${s.lesson_id}/questions`)).questions;
+  if (!s.title) s.title = lessons.find((l) => l.id === s.lesson_id)?.title || '';
+}
+
+function draw() {
+  const kinds = el('div', { class: 'kinds', role: 'group', 'aria-label': 'Type of test' }, KINDS.map(([kind, name, hint]) => el('button', {
+    type: 'button', class: `kind ${s.kind === kind ? 'on' : ''}`, 'aria-pressed': s.kind === kind,
+    async onclick() { s.kind = kind; if (kind === 'basic') await fillFromLesson(); draw(); },
+  }, name, el('span', { class: 'note' }, hint))));
+
+  const title = el('input', { value: s.title, maxlength: 60, placeholder: 'Past tense check', required: true, oninput() { s.title = title.value; } });
+  const klass = el('select', { async onchange() { await pickClass(Number(klass.value)); draw(); } },
+    classes.map((c) => el('option', { value: c.id, selected: c.id === s.class_id }, `${c.name} (${gradeLabel(c.grade)})`)));
+  const lesson = el('select', { async onchange() { s.lesson_id = lesson.value; await fillFromLesson(); draw(); } },
+    lessons.map((l) => el('option', { value: l.id, selected: l.id === s.lesson_id }, l.title)));
+  const scenario = el('textarea', { maxlength: 300, placeholder: 'You are at a restaurant. You want to order food and a drink.', oninput() { s.scenario = scenario.value; } }, s.scenario);
+
+  const questions = s.questions.map((q, i) => {
+    const input = el('input', { value: q.prompt, maxlength: 200, placeholder: 'What did you do yesterday?', 'aria-label': `Question ${i + 1}`, oninput() { q.prompt = input.value; } });
+    const expect = el('input', { class: 'expect', value: q.answer, maxlength: 200, placeholder: 'Expected answer (optional: only if there is one right answer)',
+      'aria-label': `Expected answer for question ${i + 1}`, oninput() { q.answer = expect.value; } });
+    return el('div', { class: 'qrow' }, el('b', {}, i + 1), input, el('button', { type: 'button', class: 'btn icon sm', title: 'Remove this question', 'aria-label': `Remove question ${i + 1}`,
+      onclick() { s.questions.splice(i, 1); if (!s.questions.length) s.questions.push({ prompt: '', answer: '' }); draw(); } }, icon('trash')), expect);
+  });
+
+  const everyone = s.people.length > 0 && s.picked.size === s.people.length;
+  const students = s.people.length
+    ? el('div', { class: 'studs' }, s.people.map((p) => {
+      const box = el('input', { type: 'checkbox', checked: s.picked.has(p.id), onchange() { box.checked ? s.picked.add(p.id) : s.picked.delete(p.id); summary.textContent = pickedText(); } });
+      return el('label', { class: 'stud' }, box, `${p.first_name} ${p.last_name}`.trim());
+    }))
+    : el('p', { class: 'note' }, 'This class has no students yet. Add them on the Students page.');
+  const pickedText = () => (s.picked.size ? `${s.picked.size} of ${s.people.length} students will take this test.` : 'No one picked: the whole class takes this test.');
+  const summary = el('span', { class: 'note' }, pickedText());
+
+  const error = el('p', { class: 'err', role: 'alert' });
+  const save = el('button', { class: 'btn primary', type: 'submit' }, s.id ? 'Save changes' : 'Create test');
+  const node = el('form', { class: 'form', async onsubmit(event) {
+    event.preventDefault();
+    error.textContent = '';
+    const body = { class_id: s.class_id, title: s.title.trim(), kind: s.kind, lesson_id: s.kind === 'basic' ? s.lesson_id : null, scenario: s.scenario,
+      questions: s.questions.map((q) => ({ prompt: q.prompt.trim(), answer: q.answer.trim() })).filter((q) => q.prompt), student_ids: [...s.picked] };
+    try {
+      await api(s.id ? `/tests/${s.id}` : '/tests', { method: s.id ? 'PUT' : 'POST', body });
+      toast(s.id ? 'Test saved' : `Created ${body.title}`);
+      s = blank();
+      await Promise.all([pickClass(s.class_id), fillFromLesson()]);
+      draw();
+      load();
+    } catch (err) { error.textContent = err.message; }
+  } },
+  field('Type of test', kinds), field('Class', klass), field('Test name', title),
+  s.kind === 'basic' ? field('Lesson (the questions below come from it; change them if you like)', lesson) : null,
+  s.kind === 'scenario' ? field('Scenario (the tutor reads this before the first question)', scenario) : null,
+  el('div', { class: 'form' }, el('b', {}, 'Questions (the tutor says each one; the student answers aloud; the tutor judges the answer against the question)'), ...questions,
+    el('button', { type: 'button', class: 'btn sm', onclick() { s.questions.push({ prompt: '', answer: '' }); draw(); } }, icon('plus'), 'Add question')),
+  el('div', { class: 'form' }, el('b', {}, 'Students'), students,
+    s.people.length ? el('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' },
+      el('button', { type: 'button', class: 'btn sm', onclick() { everyone ? s.picked.clear() : s.people.forEach((p) => s.picked.add(p.id)); draw(); } }, everyone ? 'Clear all' : 'Select all'), summary) : null),
+  error, el('div', { style: 'display:flex;gap:10px' }, save,
+    s.id ? el('button', { type: 'button', class: 'btn', async onclick() { s = blank(); await pickClass(s.class_id); await fillFromLesson(); draw(); } }, 'Cancel') : null));
+  panel.replaceChildren(el('h2', {}, s.id ? 'Edit test' : 'Create a test'), node);
+}
+
+async function edit(id) {
+  const t = await api(`/tests/${id}`);
+  await pickClass(t.class_id);
+  s = { ...s, id: t.id, kind: t.kind, title: t.title, lesson_id: t.lesson_id || lessons[0]?.id, scenario: t.scenario, questions: t.questions, picked: new Set(t.student_ids) };
+  draw();
+  panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+async function load() {
+  const tests = await api('/tests');
+  list.replaceChildren(...(tests.length ? tests.map((t) => el('div', { class: 'test' },
+    el('div', { class: 'row' }, el('h3', {}, t.title), el('div', { class: 'acts' },
+      el('button', { class: 'btn sm', onclick: () => edit(t.id) }, 'Edit'),
+      el('button', { class: 'btn icon sm', title: 'Delete this test', 'aria-label': `Delete ${t.title}`,
+        async onclick() { if (confirm(`Delete the test "${t.title}"?`)) { await api(`/tests/${t.id}`, { method: 'DELETE' }); toast('Test deleted'); load(); } } }, icon('trash')))),
+    el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center' }, el('span', { class: 'chip sun' }, KIND_NAME[t.kind]), el('span', { class: 'chip sky' }, t.class_name),
+      el('span', { class: 'note' }, `${t.questions} questions · ${t.students ? `${t.students} students` : 'whole class'}`))))
+    : [el('p', { class: 'empty card' }, 'No tests yet. Make the first one above.')]));
+}
+
+async function init() {
+  [classes, lessons] = await Promise.all([api('/classes'), api('/lessons')]);
+  if (!classes.length) {
+    panel.append(el('p', { class: 'empty' }, 'Add a class first, then come back to make a test. ', el('a', { href: 'index.html' }, 'Go to Classes')));
+    return;
+  }
+  s = blank();
+  await Promise.all([pickClass(s.class_id), fillFromLesson()]);
+  draw();
+  load();
+}
+init();
+</script></body></html>

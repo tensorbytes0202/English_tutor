@@ -2,8 +2,8 @@ import pathlib
 
 import pytest
 
-import prompts
-from prompts import parse_reply
+from core import prompts
+from core.prompts import parse_reply
 
 FULL = '''Corrected: She goes to school every day.
 Mistakes:
@@ -57,7 +57,7 @@ def test_control_lines_exist_for_every_control_reply():
 
 
 def test_the_modelfile_uses_exactly_this_prompt():
-    modelfile = pathlib.Path(__file__).parent.parent / "Modelfile"
+    modelfile = pathlib.Path(__file__).parent.parent / "training" / "Modelfile"
     assert f'SYSTEM """{prompts.SYSTEM_PROMPT}"""' in modelfile.read_text(encoding="utf-8")
 
 

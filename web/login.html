@@ -20,6 +20,11 @@
   button:disabled { opacity: .6; cursor: wait; }
   .err { color: var(--coral); font-weight: 600; font-size: 14px; min-height: 20px; }
   .note { color: var(--muted); font-size: 13px; }
+  .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; background: #E4E9F4; padding: 5px; border-radius: 999px; }
+  .tabs button { background: transparent; color: var(--ink); padding: 11px 12px; font-size: 15px; }
+  .tabs button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+  .link { background: none; color: var(--ink); padding: 0; text-decoration: underline; font: 600 14px var(--text); justify-self: start; }
+  [hidden] { display: none !important; }
   @media (max-width: 800px) { body { grid-template-columns: 1fr; } .left { display: none; } }
 </style></head>
 <body>
@@ -30,37 +35,81 @@
   </section>
   <section class="right">
     <form id="form">
-      <div><h2>Sign in</h2><p class="note" style="margin-top:6px">Use the account your school gave you.</p></div>
+      <div class="tabs" role="group" aria-label="Portal">
+        <button type="button" data-portal="admin" aria-pressed="true">Admin portal</button>
+        <button type="button" data-portal="class" aria-pressed="false">Classroom portal</button>
+      </div>
+      <div><h2 id="title">Sign in</h2><p class="note" id="sub" style="margin-top:6px">Use the account your school gave you.</p></div>
       <label>Username<input name="username" autocomplete="username" required maxlength="64" autofocus></label>
       <label>Password<input name="password" type="password" autocomplete="current-password" required maxlength="128"></label>
+      <label id="again-row" hidden>Repeat password<input name="again" type="password" autocomplete="new-password" maxlength="128"></label>
+      <label id="code-row" hidden>School code<input name="code" type="password" autocomplete="off" maxlength="128"></label>
       <p class="err" id="error" role="alert"></p>
       <button type="submit" id="submit">Sign in</button>
-      <span class="note">Forgot your password? Ask the school admin to reset it.</span>
+      <button type="button" class="link" id="switch">New here? Create an account</button>
+      <span class="note" id="forgot">Forgot your password? Ask the school admin to reset it.</span>
     </form>
   </section>
 <script>
   // Only go back to a page on this site (a path such as /admin/index.html), never to another address.
-  const next = (() => {
-    const wanted = new URLSearchParams(location.search).get('next') || '';
-    return /^\/(?!\/)[^\\]*$/.test(wanted) ? wanted : '/admin/index.html';
+  const wanted = (() => {
+    const asked = new URLSearchParams(location.search).get('next') || '';
+    if (/[\u0000-\u001F\u007F\\]/.test(asked) || !asked.startsWith('/') || asked.startsWith('//')) return '';
+    try {
+      const url = new URL(asked, location.origin);
+      const out = url.pathname + url.search + url.hash;
+      // Check what we will really navigate to: the parser can turn /.//x into //x.
+      return url.origin === location.origin && out.startsWith('/') && !out.startsWith('//') && !out.startsWith('/\\') ? out : '';
+    } catch { return ''; }
   })();
+  const home = { admin: '/admin/index.html', class: '/class/board.html' };
+  let portal = 'admin', creating = false;
+  const $ = (id) => document.getElementById(id);
 
-  document.getElementById('form').addEventListener('submit', async (event) => {
+  function refresh() {
+    document.querySelectorAll('[data-portal]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.portal === portal));
+    $('title').textContent = creating ? 'Create account' : 'Sign in';
+    $('sub').textContent = creating
+      ? 'You need the school code from your admin. The admin code makes an admin account; the teacher code makes a classroom account.'
+      : 'Use the account your school gave you.';
+    $('again-row').hidden = !creating;
+    $('code-row').hidden = !creating;
+    $('submit').textContent = creating ? 'Create account' : 'Sign in';
+    $('switch').textContent = creating ? 'Already have an account? Sign in' : 'New here? Create an account';
+    $('forgot').hidden = creating;
+    $('error').textContent = '';
+  }
+  document.querySelectorAll('[data-portal]').forEach((b) => b.addEventListener('click', () => { portal = b.dataset.portal; refresh(); }));
+  $('switch').addEventListener('click', () => { creating = !creating; refresh(); });
+
+  $('form').addEventListener('submit', async (event) => {
     event.preventDefault();
-    const button = document.getElementById('submit'), error = document.getElementById('error');
+    const button = $('submit'), error = $('error');
     error.textContent = '';
+    const form = new FormData(event.target);
+    if (creating && form.get('password') !== form.get('again')) { error.textContent = "The two passwords don't match."; return; }
     button.disabled = true;
     try {
-      const form = new FormData(event.target);
-      const res = await fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: form.get('username'), password: form.get('password') }) });
-      if (res.ok) { location.href = next; return; }
+      const body = { username: form.get('username'), password: form.get('password') };
+      if (creating) body.code = form.get('code') || '';
+      const res = await fetch(creating ? '/api/auth/register' : '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const data = await res.json().catch(() => ({}));
-      error.textContent = res.status === 429 ? `${data.detail} (${res.headers.get('Retry-After')} seconds)` : data.detail || 'Something went wrong. Try again.';
+      if (res.ok) {
+        if (portal === 'admin' && data.role !== 'admin') {
+          await fetch('/api/auth/logout', { method: 'POST' });
+          error.textContent = 'This account is for the classroom portal only. Pick "Classroom portal".';
+          return;
+        }
+        location.href = wanted || home[portal];
+        return;
+      }
+      const detail = typeof data.detail === 'string' ? data.detail : 'Check the details and try again.';
+      error.textContent = res.status === 429 ? `${detail} (${res.headers.get('Retry-After')} seconds)` : detail;
     } catch {
       error.textContent = "Can't reach the server. Check your connection and try again.";
     } finally {
       button.disabled = false;
     }
   });
+  refresh();
 </script></body></html>

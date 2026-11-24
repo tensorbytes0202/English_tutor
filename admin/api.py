@@ -2,16 +2,15 @@
 import sqlite3
 from collections import defaultdict
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
-from lessons import BY_ID
+from core.lessons import BY_ID
 
-import auth
+from . import analytics, auth, db
 
-from . import analytics, db
 
 router = APIRouter(prefix="/api/admin", dependencies=[Depends(auth.require_role("admin"))])
 TITLES = {lesson_id: lesson["title"] for lesson_id, lesson in BY_ID.items()}
@@ -45,6 +44,38 @@ class SessionIn(BaseModel):
     minutes: int = Field(45, ge=10, le=120)
     lesson_id: str
     _lesson = field_validator("lesson_id")(known_lesson)
+
+
+class QuestionIn(BaseModel):
+    prompt: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    answer: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = ""  # expected answer, if there is one
+
+
+class TestIn(BaseModel):
+    """A test for one class. kind: basic (questions taken from a lesson), scenario (a situation to talk about) or custom."""
+    class_id: int
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
+    kind: Literal["basic", "scenario", "custom"]
+    lesson_id: str | None = None
+    scenario: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] = ""
+    questions: list[QuestionIn] = Field(min_length=1, max_length=30)
+    student_ids: list[int] = Field(default_factory=list, max_length=60)  # none means everyone in the class
+
+    @model_validator(mode="after")
+    def fits_its_kind(self):
+        if self.kind == "basic":
+            known_lesson(self.lesson_id)
+        else:
+            self.lesson_id = None
+        if self.kind == "scenario" and not self.scenario:
+            raise ValueError("Describe the scenario.")
+        if self.kind != "scenario":
+            self.scenario = ""
+        return self
+
+
+class StudentIds(BaseModel):
+    student_ids: list[int] = Field(min_length=1, max_length=60)
 
 
 class AssessmentIn(BaseModel):
@@ -95,10 +126,21 @@ def classes():
 def add_class(body: ClassIn):
     with db.connect() as conn:
         try:
-            cur = conn.execute("insert into classes (name, grade, teacher) values (?, ?, ?)", (body.name, body.grade, body.teacher))
+            cur = conn.execute("insert into classes (name, grade, teacher, join_code) values (?, ?, ?, ?)",
+                               (body.name, body.grade, body.teacher, db.new_join_code(conn)))
         except sqlite3.IntegrityError:
             raise HTTPException(409, f"A class named {body.name} already exists.") from None
     return {"id": cur.lastrowid}
+
+
+@router.post("/classes/{class_id}/code")
+def new_code(class_id: int):
+    """Change a class's join code, for example after it has been shared too widely."""
+    with db.connect() as conn:
+        one(conn, "select 1 from classes where id = ?", class_id, missing="That class doesn't exist.")
+        code = db.new_join_code(conn)
+        conn.execute("update classes set join_code = ? where id = ?", (code, class_id))
+    return {"join_code": code}
 
 
 # ---- students ----
@@ -183,12 +225,122 @@ def dashboard(student_id: int, weeks: int = Query(8, ge=1, le=26)):
         s = one(conn, """select s.*, c.name as class_name from students s join classes c on c.id = s.class_id
                          where s.id = ?""", student_id, missing="That student doesn't exist.")
         rows = [dict(r) for r in conn.execute("select * from assessments where student_id = ? order by taken_at", (student_id,))]
+        titles = {**TITLES, **{f"test-{r['id']}": f"Test: {r['title']}" for r in conn.execute("select id, title from tests")}}
     return {
         "student": {"id": s["id"], "name": f"{s['first_name']} {s['last_name']}".strip(), "roll_no": s["roll_no"],
                     "class_id": s["class_id"], "class_name": s["class_name"]},
         "summary": analytics.summary(rows),
         "weekly": analytics.weekly(rows, weeks),
-        "chapters": analytics.by_chapter(rows, TITLES),
-        "recent": [{**r, "title": TITLES.get(r["lesson_id"], r["lesson_id"])} for r in reversed(rows[-8:])],
+        "chapters": analytics.by_chapter(rows, titles),
+        "recent": [{**r, "title": titles.get(r["lesson_id"], r["lesson_id"])} for r in reversed(rows[-8:])],
         "rates": {"voice_per_min": analytics.VOICE_PER_MIN, "tutor_per_1k_tokens": analytics.TUTOR_PER_1K_TOKENS},
     }
+
+
+# ---- tests ----
+
+def lesson_prompts(lesson):
+    """What the tutor asks for each step of a lesson, and the answer it expects where there is one right answer.
+    The student answers aloud with a full sentence."""
+    prompts = []
+    for step in lesson["steps"]:
+        if step["type"] == "fix":
+            prompts.append({"prompt": f"Say this sentence correctly: {step['wrong']}", "answer": step["answers"][0]})
+        elif step["type"] == "choice":
+            prompts.append({"prompt": f"{step['question']} Say the correct one: " + " or ".join(step["options"]),
+                            "answer": step["options"][step["answer"]]})
+        else:
+            prompts.append({"prompt": step["question"], "answer": ""})
+    return prompts
+
+
+@router.get("/lessons/{lesson_id}/questions")
+def questions_from_lesson(lesson_id: str):
+    if lesson_id not in BY_ID:
+        raise HTTPException(404, "That lesson doesn't exist.")
+    return {"questions": lesson_prompts(BY_ID[lesson_id])}
+
+
+def check_students(conn, class_id, student_ids):
+    ids = sorted(set(student_ids))
+    here = {r["id"] for r in conn.execute("select id from students where class_id = ?", (class_id,))}
+    if not set(ids) <= here:
+        raise HTTPException(422, "Only students of this class can take its test.")
+    return ids
+
+
+def save_test(conn, test_id, body):
+    ids = check_students(conn, body.class_id, body.student_ids)
+    conn.execute("delete from test_questions where test_id = ?", (test_id,))
+    conn.executemany("insert into test_questions (test_id, position, prompt, answer) values (?, ?, ?, ?)",
+                     [(test_id, i, q.prompt, q.answer) for i, q in enumerate(body.questions)])
+    conn.execute("delete from test_students where test_id = ?", (test_id,))
+    conn.executemany("insert into test_students (test_id, student_id) values (?, ?)", [(test_id, i) for i in ids])
+
+
+@router.get("/tests")
+def tests(class_id: int | None = None):
+    with db.connect() as conn:
+        rows = conn.execute("""select t.id, t.title, t.kind, t.class_id, c.name as class_name, t.created_at,
+                                      (select count(*) from test_questions q where q.test_id = t.id) as questions,
+                                      (select count(*) from test_students s where s.test_id = t.id) as students
+                               from tests t join classes c on c.id = t.class_id
+                               where ? is null or t.class_id = ? order by t.id desc""", (class_id, class_id))
+        return [dict(r) for r in rows]
+
+
+@router.get("/tests/{test_id}")
+def get_test(test_id: int):
+    with db.connect() as conn:
+        t = one(conn, "select t.*, c.name as class_name from tests t join classes c on c.id = t.class_id where t.id = ?", test_id,
+                missing="That test doesn't exist.")
+        questions = [dict(r) for r in conn.execute("select prompt, answer from test_questions where test_id = ? order by position", (test_id,))]
+        ids = [r["student_id"] for r in conn.execute("select student_id from test_students where test_id = ?", (test_id,))]
+    return {**dict(t), "questions": questions, "student_ids": ids}
+
+
+@router.post("/tests", status_code=201)
+def add_test(body: TestIn):
+    with db.connect() as conn:
+        one(conn, "select 1 from classes where id = ?", body.class_id, missing="That class doesn't exist.")
+        cur = conn.execute("insert into tests (class_id, title, kind, lesson_id, scenario) values (?, ?, ?, ?, ?)",
+                           (body.class_id, body.title, body.kind, body.lesson_id, body.scenario))
+        save_test(conn, cur.lastrowid, body)
+    return {"id": cur.lastrowid}
+
+
+@router.put("/tests/{test_id}")
+def change_test(test_id: int, body: TestIn):
+    with db.connect() as conn:
+        one(conn, "select 1 from tests where id = ?", test_id, missing="That test doesn't exist.")
+        one(conn, "select 1 from classes where id = ?", body.class_id, missing="That class doesn't exist.")
+        conn.execute("update tests set class_id = ?, title = ?, kind = ?, lesson_id = ?, scenario = ? where id = ?",
+                     (body.class_id, body.title, body.kind, body.lesson_id, body.scenario, test_id))
+        save_test(conn, test_id, body)
+    return {"id": test_id}
+
+
+@router.delete("/tests/{test_id}", status_code=204)
+def delete_test(test_id: int):
+    with db.connect() as conn:
+        if not conn.execute("delete from tests where id = ?", (test_id,)).rowcount:
+            raise HTTPException(404, "That test doesn't exist.")
+    return Response(status_code=204)
+
+
+@router.post("/tests/{test_id}/students")
+def add_test_students(test_id: int, body: StudentIds):
+    """Put more students of the class into the test."""
+    with db.connect() as conn:
+        t = one(conn, "select class_id from tests where id = ?", test_id, missing="That test doesn't exist.")
+        for student_id in check_students(conn, t["class_id"], body.student_ids):
+            conn.execute("insert or ignore into test_students (test_id, student_id) values (?, ?)", (test_id, student_id))
+        return {"students": conn.execute("select count(*) from test_students where test_id = ?", (test_id,)).fetchone()[0]}
+
+
+@router.delete("/tests/{test_id}/students/{student_id}", status_code=204)
+def remove_test_student(test_id: int, student_id: int):
+    with db.connect() as conn:
+        if not conn.execute("delete from test_students where test_id = ? and student_id = ?", (test_id, student_id)).rowcount:
+            raise HTTPException(404, "That student isn't in this test.")
+    return Response(status_code=204)

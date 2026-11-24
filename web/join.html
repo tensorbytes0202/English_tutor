@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Join your class</title>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Baloo+2:wght@600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root { --deep: #0E2256; --glow: #1F449B; --chalk: #FFD44D; --ink: #18213F; --paper: #F6F8FF; --mint: #1E9E5A; --coral: #D9434A; --sky: #5CA9FF;
+          --display: 'Baloo 2', 'Trebuchet MS', system-ui, sans-serif; --text: 'Atkinson Hyperlegible', 'Segoe UI', system-ui, sans-serif; }
+  * { box-sizing: border-box; margin: 0; }
+  body { min-height: 100vh; font-family: var(--text); color: #fff; background: radial-gradient(900px 600px at 50% 20%, var(--glow), var(--deep) 70%); display: grid; place-items: center; padding: 20px; }
+  main { width: min(480px, 100%); display: grid; gap: 22px; }
+  h1 { font: 800 40px/1.1 var(--display); } p { color: #C9D6FF; font-size: 19px; }
+  section { display: grid; gap: 18px; }
+  .card { background: var(--paper); color: var(--ink); border-radius: 28px; padding: 26px; display: grid; gap: 16px; }
+  label { font-weight: 700; font-size: 18px; display: grid; gap: 8px; }
+  input { font: 800 34px var(--display); letter-spacing: .25em; text-transform: uppercase; text-align: center; padding: 12px; border-radius: 18px; border: 0; box-shadow: inset 0 0 0 3px #D8DFF2; color: var(--ink); width: 100%; }
+  input:focus-visible, button:focus-visible { outline: 4px solid var(--chalk); outline-offset: 3px; }
+  button { font: 700 24px var(--display); border: 0; border-radius: 999px; padding: 16px 24px; background: var(--chalk); color: #3B2D00; cursor: pointer; }
+  button.quiet { background: rgba(255, 255, 255, .12); color: #fff; font-size: 20px; }
+  button:disabled { opacity: .55; cursor: wait; }
+  .names { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .names button { background: #fff; color: var(--ink); box-shadow: inset 0 0 0 3px #D8DFF2; font-size: 24px; }
+  .err { color: #FFB3B7; font-weight: 700; min-height: 24px; }
+  .card .err { color: var(--coral); }
+  .mic { width: 168px; height: 168px; padding: 0; border-radius: 50%; margin: 6px auto 0; display: grid; place-items: center; background: rgba(255, 255, 255, .18); color: #C9D6FF; transition: box-shadow .1s; }
+  .mic svg { width: 76px; height: 76px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .mic[aria-pressed="true"] { background: var(--mint); color: #fff; }
+  .mic-label { text-align: center; font-weight: 700; margin-top: -10px; }
+  .me { text-align: center; display: grid; gap: 6px; }
+  .me h1 { font-size: 34px; }
+  button.hand { background: var(--sky); color: #06264F; padding: 22px; font-size: 30px; }
+  button.hand[aria-pressed="true"] { background: var(--mint); color: #fff; }
+  .popup { border-radius: 24px; padding: 18px 20px; text-align: center; font: 800 28px/1.2 var(--display); background: rgba(255, 255, 255, .14); animation: pop .35s cubic-bezier(.2, 1.4, .4, 1); }
+  .popup small { display: block; font: 400 18px var(--text); margin-top: 6px; opacity: .9; }
+  .popup.wait { background: var(--sky); color: #06264F; } .popup.go { background: var(--mint); color: #fff; } .popup.no { background: var(--coral); color: #fff; }
+  .popup.idle { font-size: 22px; font-weight: 700; }
+  .popup.question { background: #fff; color: var(--ink); font-size: 24px; text-align: left; }
+  .popup.question small { color: #4A5578; }
+  @keyframes pop { from { transform: scale(.9); opacity: 0; } to { transform: none; opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+  [hidden] { display: none !important; }
+</style></head>
+<body><main>
+  <section id="step-code">
+    <h1>Join your class</h1><p>Ask your teacher for the class code.</p>
+    <form class="card" id="code-form"><label>Class code<input id="code" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false" required></label>
+      <p class="err" id="code-error" role="alert"></p><button type="submit">Next</button></form>
+  </section>
+  <section id="step-name" hidden>
+    <h1>Who are you?</h1><p id="class-name"></p><div class="names" id="names"></div>
+    <p class="err" id="name-error" role="alert"></p><button class="quiet" id="back">Back</button>
+  </section>
+  <section id="step-live" hidden>
+    <div class="me"><h1 id="me"></h1><p id="status">Connecting…</p></div>
+    <div class="popup idle" id="popup" role="status" aria-live="assertive"></div>
+    <div class="popup question" id="question" hidden></div>
+    <button class="mic" id="mic" aria-pressed="false" aria-label="Microphone"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg></button>
+    <p class="mic-label" id="mic-label">Mic is off. Tap it to talk.</p>
+    <button class="hand" id="hand" aria-pressed="false">Raise my hand</button>
+    <p class="err" id="live-error" role="alert"></p>
+    <button class="quiet" id="leave">Leave class</button>
+  </section>
+</main>
+<script src="/vendor/livekit-client.umd.min.js?v=2.22.0"></script>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const show = (name) => ['code', 'name', 'live'].forEach((s) => { $(`step-${s}`).hidden = s !== name; });
+  let room = null, code = '', handUp = false, stopMeter = () => {};
+
+  async function api(path, body) {
+    const res = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Something went wrong. Try again.');
+    return data;
+  }
+
+  $('code-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    $('code-error').textContent = '';
+    try {
+      const data = await api(`/api/live/roster?code=${encodeURIComponent($('code').value)}`);
+      code = $('code').value;
+      $('class-name').textContent = data.class;
+      $('names').replaceChildren(...data.students.map((s) => {
+        const button = document.createElement('button');
+        button.textContent = s.name;  // names are shown as text, never as HTML
+        button.addEventListener('click', () => join(s));
+        return button;
+      }));
+      show('name');
+    } catch (err) { $('code-error').textContent = err.message; }
+  });
+  $('back').addEventListener('click', () => show('code'));
+
+  async function join(student) {
+    $('name-error').textContent = '';
+    try {
+      const { token, url, name } = await api('/api/live/join', { code, student_id: student.id });
+      $('me').textContent = name;
+      show('live');
+      room = new LivekitClient.Room({ audioCaptureDefaults: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      room.on(LivekitClient.RoomEvent.Reconnecting, () => { $('status').textContent = 'Connection lost. Trying again…'; });
+      room.on(LivekitClient.RoomEvent.Reconnected, () => { $('status').textContent = 'Connected'; });
+      room.on(LivekitClient.RoomEvent.Disconnected, () => { $('status').textContent = 'You left the class.'; setMic(false); stopMeter(); });
+      await room.connect(url, token);
+      room.on(LivekitClient.RoomEvent.DataReceived, (payload, participant, kind, topic) => {
+        if (topic !== 'tutor' || participant?.identity !== 'tutor') return;
+        try { onTutor(JSON.parse(new TextDecoder().decode(payload))); } catch { /* ignore a malformed message */ }
+      });
+      await room.localParticipant.setMicrophoneEnabled(true);  // asks for permission now, so the mic button works at once later
+      await setMic(false);  // off until the student taps it: it never turns on by itself
+      $('status').textContent = 'Connected';
+      onTutor({ type: 'you', status: 'idle' });
+      watchLevel();
+      try { await navigator.wakeLock?.request('screen'); } catch { /* the screen may sleep; the class still works */ }
+    } catch (err) {
+      show('name');
+      $('name-error').textContent = err.name === 'NotAllowedError' ? 'Allow the microphone, then tap your name again.' : err.message;
+      room?.disconnect();
+    }
+  }
+
+  function watchLevel() {
+    const publication = room.localParticipant.getTrackPublication(LivekitClient.Track.Source.Microphone);
+    if (!publication?.track) return;
+    const ctx = new AudioContext(), analyser = ctx.createAnalyser(), samples = new Uint8Array(256);
+    ctx.createMediaStreamSource(new MediaStream([publication.track.mediaStreamTrack])).connect(analyser);
+    let frame = 0;
+    const loop = () => {
+      analyser.getByteTimeDomainData(samples);
+      const level = Math.sqrt(samples.reduce((sum, v) => sum + ((v - 128) / 128) ** 2, 0) / samples.length);
+      $('mic').style.boxShadow = `0 0 0 ${Math.min(26, level * 160)}px rgba(255, 212, 77, .35)`;
+      frame = requestAnimationFrame(loop);
+    };
+    loop();
+    stopMeter = () => { cancelAnimationFrame(frame); ctx.close(); };
+  }
+
+  // ---- the microphone: the student turns it on and off. It never turns on by itself; it turns off when their turn is over,
+  // so it does not pick up the rest of the class. The tutor only listens to the student whose turn it is, while it waits for them. ----
+  let micOn = false, you = { status: 'idle' }, endsAt = 0, noteUntil = 0, ticker = 0;
+  async function setMic(on) {
+    micOn = on;
+    $('mic').setAttribute('aria-pressed', on);
+    $('mic-label').textContent = on ? 'Mic is on. Tap it to stop.' : 'Mic is off. Tap it to talk.';
+    const pub = room?.localParticipant.getTrackPublication(LivekitClient.Track.Source.Microphone);
+    try { await (on ? pub?.unmute() : pub?.mute()); } catch { /* tapping again tries again */ }
+    render();
+  }
+
+  // One place decides what the student sees, from where they stand (you), the mic and the time left.
+  function render() {
+    if (Date.now() < noteUntil) return;  // a short note (declined, not your turn) is still showing
+    const left = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
+    const s = you.status, mic = micOn ? 'Speak now, then stop for a moment.' : 'Tap the mic, then speak.';
+    if (s === 'queued') popup('wait', `You are in the queue (number ${you.position})`, you.busy ? 'Someone else is speaking. Please wait.' : (you.approval ? 'Waiting for the teacher to say yes.' : 'Your turn is coming.'));
+    else if (s === 'speaking' && you.phase === 'prompting') popup('go', 'Your turn! Listen to the tutor', micOn ? 'Then answer.' : 'Then tap the mic and answer.');
+    else if (s === 'speaking' && you.phase === 'waiting') popup(micOn ? 'go' : 'no', micOn ? 'Your turn! Speak now' : 'Your turn! Tap the mic', `${left} seconds left. ${mic}`);
+    else if (s === 'speaking') popup('wait', 'Thank you! The tutor is answering…');
+    else if (s === 'open') popup('go', 'You can speak now', mic);
+    else if (s === 'paused') popup('no', 'The teacher paused the tutor');
+    else if (s === 'skipped') popup('no', 'Your turn was missed', 'Raise your hand to try again.');
+    else popup('idle', 'Raise your hand when you want to speak.');
+  }
+  function note(cls, title, detail) {
+    noteUntil = 0;
+    popup(cls, title, detail);
+    noteUntil = Date.now() + 4000;
+    setTimeout(render, 4100);
+  }
+
+  function popup(cls, title, detail) {
+    const box = $('popup');
+    box.className = `popup ${cls}`;
+    box.replaceChildren(document.createTextNode(title));
+    if (detail) { const small = document.createElement('small'); small.textContent = detail; box.append(small); }
+  }
+  function sendHand(up) {
+    return room.localParticipant.publishData(new TextEncoder().encode(JSON.stringify({ cmd: 'hand', up })), { reliable: true, topic: 'class', destinationIdentities: ['tutor'] });  // only the tutor needs this
+  }
+  function setHand(up) {
+    handUp = up;
+    $('hand').setAttribute('aria-pressed', up);
+    $('hand').textContent = up ? 'Lower my hand' : 'Raise my hand';
+  }
+
+  function showQuestion(m) {
+    const box = $('question');
+    box.hidden = false;
+    box.replaceChildren(document.createTextNode(`Question ${m.n} of ${m.of}: ${m.text}`));
+    if (m.scenario) { const small = document.createElement('small'); small.textContent = m.scenario; box.prepend(small); }
+  }
+
+  // The tutor tells this screen only about this student.
+  function onTutor(m) {
+    if (m.type === 'not_your_turn') { if (micOn) note('wait', "It's not your turn yet", 'The tutor is listening to someone else. Raise your hand.'); return; }
+    if (m.type === 'question') { showQuestion(m); return; }
+    if (m.type === 'test_done') { $('question').replaceChildren(document.createTextNode('You finished the test. Well done!')); $('question').hidden = false; return; }
+    if (m.type !== 'you') return;
+    if (m.status === 'declined') { setHand(false); note('no', 'Not now', 'The teacher asked you to wait. Try again soon.'); return; }
+    const turnOver = you.status === 'speaking' && m.status !== 'speaking';
+    you = m;
+    endsAt = m.remaining != null ? Date.now() + m.remaining * 1000 : 0;
+    clearInterval(ticker);
+    if (endsAt) ticker = setInterval(render, 500);  // the seconds left count down on the screen
+    setHand(m.status === 'queued');
+    $('hand').disabled = m.status === 'speaking' || m.status === 'paused';
+    if (turnOver && micOn) setMic(false);  // their turn is over: the mic goes off (it never comes on by itself)
+    else render();
+  }
+
+  $('hand').addEventListener('click', async () => {
+    const up = !handUp;
+    setHand(up);
+    try { await sendHand(up); } catch { setHand(!up); $('live-error').textContent = 'Could not send. Check your connection.'; }
+  });
+  $('mic').addEventListener('click', () => setMic(!micOn));
+  $('leave').addEventListener('click', () => { room?.disconnect(); stopMeter(); show('code'); });
+</script></body></html>

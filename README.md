@@ -1,156 +1,82 @@
----
-title: English Tutor
-emoji: 📝
-colorFrom: blue
-colorTo: green
-sdk: docker
-app_port: 7860
-pinned: false
----
+# English Tutor
 
-# English Tutor SLM
-
-This is your own small model: Qwen3-4B-Instruct-2507, fine-tuned with QLoRA. It corrects English sentences and explains each mistake. You can type or speak, and the tutor can read its replies aloud. Everything runs locally (Ollama, Whisper, Piper), so there is no per-request API cost.
+A spoken English tutor for a school classroom. Students join from their phones with a class code, raise a hand, answer out loud,
+and the tutor replies through the classroom speakers while the board shows the conversation. Teachers run classes, tests and
+reports from an admin portal. The model, speech recognition and the voice all run locally, so there is no per-request API cost.
 
 ```
-You:   She go to school yesterday.
-Tutor: Corrected: She went to school yesterday.
-       Mistakes:
-       - "go" → "went": "Yesterday" is in the past, so use the past tense.
-       Tip: Words like "yesterday" and "last week" need a past-tense verb.
+phone mic → LiveKit → tutor (Whisper → safety → Qwen3-4B on Ollama → safety → Piper) → LiveKit → classroom speakers + board
 ```
 
-## The smart board
+## Structure
 
-```
-python -m uvicorn server:app --port 7860
-```
-Open http://localhost:7860, choose a lesson, and press the full-screen button to put it on a classroom display.
-
-A lesson runs like this:
-1. The teacher introduces the topic out loud.
-2. The board shows each question with an A–D card and a timer.
-3. Students answer through the microphone or by tapping an option.
-4. The teacher reacts: the board checks right or wrong from the lesson file, and the model words the feedback differently every time.
-5. Open questions are checked by your corrector model.
-
-The full conversation is under **Class chat**. Keyboard shortcuts: A–D answer, Space or M turns the mic on and off, N goes to the next question.
-
-### Speed
-The teacher starts talking before her reply is finished. Replies stream sentence by sentence; each sentence is turned into speech the moment it's complete. Her short reaction ("Spot on!", "Good try!") is prepared at startup, so it plays at once. The mic stops by itself 0.9 s after the student goes quiet.
-
-Measured on this laptop (Arc GPU, on battery), from when the student stops talking:
-
-| Step | Time |
+| Path | What it is |
 |---|---|
-| Mic notices the student finished | 0.9 s |
-| Whisper writes down what was said (3 sentences) | 1.3–1.9 s |
-| Teacher's first sound: A–D or fix-the-sentence answer | 0.03 s |
-| Teacher's first sound: checking the student's own paragraph | 0.9–1.3 s |
+| `server.py` | The web app: pages, the lesson board's API, sign-in, the admin and live-class APIs. Start here. |
+| `core/` | The tutor itself, no web code: `config` (.env), `prompts`, `tutor` (model calls), `safety` (PII scrubbing, rude words, unsafe topics), `speech_guard` (is a transcript trustworthy), `voice` (Whisper and Piper), `lessons` + `lessons.json` |
+| `admin/` | Sign-in (`auth`), the school database (`db`), the admin portal API, analytics, demo data (`seed`) |
+| `live/` | Live classes: turn rules (`turns`), one class's logic (`room`), one answer start to finish (`pipeline`), the LiveKit side (`worker`, `transport`, `tokens`, `listening`), one tutor process per class (`child`, `manager`), its API (`api`) |
+| `training/` | Making the fine-tuned corrector: data (`corpus`, `explain`, `build`), `finetune.ipynb` (Colab), `Modelfile`, `evaluate` |
+| `web/` | Lesson board (`index.html`), live board (`class/board.html`), student phone page (`join.html`), sign-in, admin portal |
+| `data/` | `school.db` (created on first start) and the training data (`v2/`); neither is committed |
 
-To see it yourself, open the board as http://localhost:7860/?debug: each answer shows its timings at the bottom left. Or run `python latency.py` for a table over 10 test paragraphs.
+## Setup
 
-To go faster:
+1. Install [Ollama](https://ollama.com) and the model: `ollama pull hf.co/unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M`
+2. `pip install -r requirements.txt` (Python 3.10+). The first start downloads Whisper `base.en` (~145 MB) and the Piper voices (~63 MB each) into `voice_models/`.
+3. Copy `.env.example` to `.env` and fill it in: a `JWT_SECRET`, the first admin (`ADMIN_USERNAME` / `ADMIN_PASSWORD`, remove the password after the first start) and the LiveKit URL, key and secret.
+4. Optional: `python -m admin.seed` fills the portal with demo classes and students. More staff: `python -m admin.auth create-user --username asha --role teacher`.
 
-| Change | How | Effect |
-|---|---|---|
-| Wait less for silence | `VAD.silenceMs` in `web/board.js` | Cuts in sooner. Below ~600 it may cut off students who pause mid-answer. |
-| Smaller Whisper | `set WHISPER_MODEL=tiny.en` | About 2× faster, less accurate |
-| Plug in the charger | — | Windows slows the CPU down on battery |
-| A GPU server | — | Whisper and the model each answer in well under a second |
+## Run
 
-### Lessons
-Lessons live in `lessons.json`. Add a lesson by copying one and changing its text. Each lesson has a `visual` (the sentence diagram on the board) and a list of `steps`, of three kinds:
+```
+python -m uvicorn server:app --port 7861
+```
+
+| Page | For |
+|---|---|
+| http://127.0.0.1:7861/ | Lesson board on the smart board (lessons and free practice) |
+| http://127.0.0.1:7861/class/board.html | Live class: pick the class and a test, press **Start tutor** (it joins in about 20 seconds) |
+| http://127.0.0.1:7861/join.html | Students' phones: class code, their name, Raise my hand, then the mic button |
+| http://127.0.0.1:7861/admin/ | Classes, schedule, students, tests, reports |
+
+Phones only allow the microphone on HTTPS. For a quick test from phones, open a tunnel and use its link plus `/join.html`:
+`cloudflared tunnel --url http://127.0.0.1:7861`
+
+**A turn in a live class:** the tutor calls the student by name, then waits 10 s for them to start; once it hears them they have
+40 s, at most 30 s of speech, and a 1.5 s pause ends the answer. The mic only turns on when the student taps it. In a test the
+tutor judges each answer against the question (right, fix, help or off topic) and moves on after a right or corrected answer.
+
+## LiveKit
+
+LiveKit carries the audio. The app needs `LIVEKIT_URL`, `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` in `.env`.
+
+- **LiveKit Cloud** (what this laptop uses): copy the three values from the project's settings. If two servers (say a laptop and the school) share one project, give each a different `LIVEKIT_ROOM_PREFIX`, or their tutors throw each other out of the room.
+- **Your own server:** download `livekit-server` from https://github.com/livekit/livekit/releases and run `livekit-server --dev` (key `devkey`, secret `secret`, URL `ws://127.0.0.1:7880`). A real deployment needs a config with your own keys, `wss://` behind HTTPS, and ports 7880 TCP, 7881 TCP and 7882 UDP open (TURN on 443 if the school firewall blocks UDP).
+
+## Production
+
+- `APP_ENV=production` refuses development keys and short secrets; set `COOKIE_SECURE=1` behind HTTPS.
+- `docker build -t english-tutor .` builds one image with Ollama, the model, Whisper, Piper and the app (port 7860). Pass the `.env` values with `docker run --env-file .env -p 7860:7860 english-tutor`.
+- Piper is GPL-3.0 and each voice has its own licence: check both before commercial use.
+
+## Lessons
+
+Lessons live in `core/lessons.json`. Each has a `visual` (the sentence diagram on the board) and `steps` of three kinds:
 
 | `type` | The student… | Graded by |
 |---|---|---|
 | `choice` | picks A–D (says it or taps it) | `answer`, the index of the right option |
-| `fix` | says the `wrong` sentence correctly | `answers`, a list of accepted sentences |
-| `speak` | answers an open question in their own words | the corrector model (Corrected / Mistakes / Tip) |
+| `fix` | says the `wrong` sentence correctly | `answers`, the accepted sentences |
+| `speak` | answers an open question in their own words | the corrector model |
 
-## Files
+## The fine-tuned corrector (optional)
 
-| File | Purpose |
-|---|---|
-| `server.py` + `web/` | The smart board and its API |
-| `lessons.json` | Lesson content |
-| `tutor.py` | Holds the corrector's system prompt (the one used in training) and the teacher's prompt, and makes the model calls |
-| `voice.py` | Whisper (speech → text) and Piper (text → speech) |
-| `app.py` | A simpler chat page for quick tests: `python -m streamlit run app.py` |
-| `build_dataset.py` | Builds `data/train.jsonl`, `val.jsonl` and `test.jsonl` |
-| `data/seed.jsonl` | 32 hand-written examples. Add your own in the same format. |
-| `finetune.ipynb` | Fine-tunes the model on a free Colab GPU and exports a `.gguf` file |
-| `Modelfile` | Loads your `.gguf` into Ollama |
-| `eval.py` | Scores a model on 100 held-out learner sentences |
-| `latency.py` | Times a full spoken turn (speech → text → first sound) over 10 test paragraphs |
-| `Dockerfile` | Runs everything in one container (Hugging Face Space or any server) |
+The base model does everything today. A fine-tuned corrector can take over checking sentences:
 
-## Steps
+1. `python -m training.build` writes `data/v2/train.jsonl`, `val.jsonl` and `test.jsonl` (synthetic sentences with real Indian-school mistakes, labelled by construction).
+2. Open `training/finetune.ipynb` in Colab (T4 GPU), upload `train.jsonl` and `val.jsonl`, run all. It exports `english-tutor.Q4_K_M.gguf`.
+3. Put the GGUF in `training/`, then `cd training` and `ollama create english-tutor -f Modelfile`. The app switches to it by itself.
+4. `python -m training.evaluate --model english-tutor --set handwritten` shows how it does on sentences written by hand.
 
-**0. Setup.** Install [Ollama](https://ollama.com), then run `pip install -r requirements.txt`.
-
-**1. Try the base model and record a baseline.**
-```
-ollama pull hf.co/unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M
-python eval.py --model base
-python -m uvicorn server:app --port 7860
-```
-The first voice use downloads Whisper `base.en` (~145 MB) and one Piper voice (~63 MB).
-
-**2. Build the training data.** `python build_dataset.py`
-The script takes real learner sentences and their human corrections from [JFLEG](https://huggingface.co/datasets/jhu-clsp/jfleg). Your local `qwen3:8b` writes only the explanations. About 20% of the examples are already-correct sentences, so the model learns not to invent mistakes. The test sentences are kept out of training.
-The run takes 1–3 hours on this laptop. If it stops, run it again and it continues where it left off.
-
-**3. Fine-tune on free Colab.**
-1. In [colab.research.google.com](https://colab.research.google.com), use File → Upload notebook to open `finetune.ipynb`.
-2. Set Runtime → Change runtime type to **T4 GPU**.
-3. Choose Runtime → Run all, and upload `data/train.jsonl` and `data/val.jsonl` when asked.
-4. The GGUF file (about 2.5 GB) is saved to `MyDrive/english-tutor/`. The last cell can also upload it to Hugging Face for the Space.
-
-**4. Run your model on the laptop.** Put `english-tutor.Q4_K_M.gguf` in this folder, then run:
-```
-ollama create english-tutor -f Modelfile
-```
-The board switches to it automatically for checking sentences. Classroom talk stays on the base model, because the fine-tuned model is trained only to correct sentences.
-
-**5. Compare.** Run `python eval.py` and compare the numbers with your step 1 baseline. The file `data/eval_*.jsonl` shows every reply. Where the model fails, add examples like those to `data/seed.jsonl`, then repeat steps 2–4.
-
-## Voice
-
-- **🎤 Speech → text:** Whisper `base.en`, run with faster-whisper on CPU. For accents, `WHISPER_MODEL=small.en` (~480 MB) is more accurate but about 2× slower.
-  - The transcript is shown in the chat (🎤), so you can see what was heard.
-  - Whisper sometimes quietly "fixes" small grammar mistakes while transcribing. A built-in hint reduces this but doesn't remove it completely.
-- **🔊 Text → speech:** [Piper](https://github.com/OHF-Voice/piper1-gpl), built for real-time speech on CPU. Pick a voice (US female, US male, UK female) in the sidebar. Each voice (~63 MB) downloads the first time you use it.
-  - Kokoro was tried first and sounds a little more natural, but it took 82 s for a 25 s reply on this laptop's CPU.
-  - Piper is GPL-3.0 licensed, and each voice has its own license (see its model card). Check both before commercial use.
-
-## Deploy to a Hugging Face Space (free)
-
-One container runs Ollama, the model, Whisper, Piper and the smart board. Only the board's port is exposed.
-
-```
-hf auth login          # token with "write" access from huggingface.co/settings/tokens
-hf repo create <you>/english-tutor --repo-type space --space-sdk docker
-hf upload <you>/english-tutor . --repo-type space --include "*.py" --include "web/*" --include lessons.json --include Dockerfile --include .dockerignore --include Modelfile --include requirements.txt --include README.md
-```
-
-- The first build takes ~15 minutes. Your app is then at `https://<you>-english-tutor.hf.space`.
-- Until you upload your fine-tuned model, the Space serves the base model with the tutor prompt.
-- After fine-tuning, run the notebook's last cell, then go to Space **Settings → Variables** and add `MODEL_SOURCE = hf.co/<you>/english-tutor-gguf:Q4_K_M`. The Space rebuilds with your model.
-- The free CPU (2 vCPU, 16 GB RAM) is slow: about 20–40 seconds per reply. A free Space also sleeps when nobody uses it. For real users, run the same `Dockerfile` on a VPS.
-
-**Test the container on your laptop first:**
-```
-docker build -t english-tutor .
-docker run -p 7860:7860 english-tutor
-```
-Then open http://localhost:7860.
-
-## Faster on this laptop (Intel Arc GPU)
-
-By default, Ollama ignores the integrated GPU. Turn it on once by running `setx OLLAMA_IGPU_ENABLE 1`, then quit Ollama from the system tray and start it again. Measured here with `qwen3:8b`, generation went from 5.2 to 8.9 tokens/sec.
-
-## Rules
-
-- The system prompt in `tutor.py` and in `Modelfile` must be identical, because the model was trained with it. If you change it, rebuild the data and retrain.
-- JFLEG is licensed CC BY-NC-SA 4.0, which means non-commercial use only. That's fine for this prototype. For a paid product, train on your own data.
+The system prompt lives in `core/prompts.py`; after changing it run `python -m training.modelfile`, rebuild the data and retrain.

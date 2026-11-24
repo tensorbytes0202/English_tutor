@@ -1,12 +1,12 @@
-"""Write the Modelfile from prompts.py, so the prompt in it can never differ from the one used in training.
+"""Write training/Modelfile from core/prompts.py, so the prompt in it can never differ from the one used in training.
 
     python -m training.modelfile
 """
 from pathlib import Path
 
-from prompts import SYSTEM_PROMPT
+from core.prompts import SYSTEM_PROMPT
 
-TEMPLATE = '''# Ollama config for the fine-tuned tutor. Written by `python -m training.modelfile`: edit prompts.py, not this file.
+TEMPLATE = '''# Ollama config for the fine-tuned tutor. Written by `python -m training.modelfile`: edit core/prompts.py, not this file.
 # Put english-tutor.Q4_K_M.gguf (from the Colab notebook) next to this file, then run:
 #   ollama create english-tutor -f Modelfile
 FROM ./english-tutor.Q4_K_M.gguf
@@ -34,5 +34,5 @@ def render():
 
 
 if __name__ == "__main__":
-    (Path(__file__).parent.parent / "Modelfile").write_text(render(), encoding="utf-8")
+    (Path(__file__).parent / "Modelfile").write_text(render(), encoding="utf-8")
     print("Modelfile written")

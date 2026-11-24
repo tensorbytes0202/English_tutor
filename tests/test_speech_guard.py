@@ -1,6 +1,6 @@
 import pytest
 
-from speech_guard import judge
+from core.speech_guard import judge
 
 
 def seg(text, logprob=-0.3, no_speech=0.02, compression=1.4):

@@ -2,8 +2,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-import auth
-from admin import db
+from admin import auth, db
 from admin.api import router as admin_router
 
 PASSWORD = "correct horse battery"

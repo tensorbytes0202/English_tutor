@@ -1,6 +1,6 @@
 import pytest
 
-from classroom.turns import PROMPTING, SPEAKING, WAITING, TurnManager
+from live.turns import PROMPTING, SPEAKING, WAITING, TurnManager
 
 
 class Clock:
@@ -20,7 +20,8 @@ def clock():
 
 
 def room(clock, names=("diya", "kabir", "meera", "rohan"), **options):
-    mgr = TurnManager(clock=clock, **options)
+    """Most tests here are about order and fairness, with a 20 s countdown and a warning 10 s before it ends."""
+    mgr = TurnManager(clock=clock, **{"ttl": 20, "warn": 10, **options})
     for name in names:
         mgr.join(name)
     return mgr
@@ -147,32 +148,44 @@ def test_real_words_stop_the_countdown(clock):
     assert mgr.snapshot()["current"]["state"] == SPEAKING
 
 
-def test_noise_alone_does_not_count_as_speaking(clock):
-    mgr = room(clock, ttl=20, asr_grace=4)
+def test_a_silent_student_has_ten_seconds_to_start(clock):
+    mgr = TurnManager(clock=clock)
+    mgr.join("diya")
     mgr.raise_hand("diya")
     start(mgr, clock)
-    clock.advance(10)
-    mgr.voice_detected("diya")  # classroom noise triggers the voice detector
-    mgr.transcript("diya", "   ")  # but the recogniser heard nothing
+    clock.advance(9.9)
+    assert ended(mgr.tick()) == []
+    clock.advance(0.2)
+    assert kinds(ended(mgr.tick())) == [("turn_ended", "diya")]
+
+
+def test_the_first_sound_of_their_voice_gives_forty_seconds_to_answer(clock):
+    mgr = TurnManager(clock=clock)
+    mgr.join("diya")
+    mgr.raise_hand("diya")
+    start(mgr, clock)
+    clock.advance(8)
+    assert kinds(mgr.voice_detected("diya")) == [("answering", "diya")]
+    mgr.transcript("diya", "   ")  # noise only: the recogniser heard nothing, so it is not speaking yet
     assert mgr.snapshot()["current"]["state"] == WAITING
-    clock.advance(10.1)
-    assert ended(mgr.tick()) == []  # a short grace so a real first word is not cut off
-    clock.advance(4)
+    clock.advance(39.9)
+    assert ended(mgr.tick()) == []
+    clock.advance(0.2)
     assert kinds(ended(mgr.tick())) == [("turn_ended", "diya")]
 
 
-def test_the_grace_for_a_detected_voice_is_given_only_once(clock):
-    mgr = room(clock, ttl=20, asr_grace=4)
+def test_the_answer_window_is_given_once_per_countdown_and_again_after_a_retry(clock):
+    mgr = room(clock, ttl=10, answer_window=40)
     mgr.raise_hand("diya")
-    start(mgr, clock)
-    clock.advance(19)
+    mgr.start_next()
+    assert mgr.voice_detected("diya") == []  # the tutor is still calling them: that voice is not theirs
+    mgr.prompt_finished()
     mgr.voice_detected("diya")
-    clock.advance(1)
-    mgr.voice_detected("diya")  # noise again: no second extension
-    clock.advance(3)
-    assert ended(mgr.tick()) == []  # inside the first grace
-    clock.advance(1.5)
-    assert kinds(ended(mgr.tick())) == [("turn_ended", "diya")]
+    clock.advance(30)
+    assert mgr.voice_detected("diya") == []  # no second extension
+    mgr.transcript("diya", "She go to school")
+    mgr.reopen()
+    assert kinds(mgr.voice_detected("diya")) == [("answering", "diya")]
 
 
 def test_words_during_the_tutors_prompt_count_too(clock):
@@ -472,3 +485,41 @@ def test_calling_an_absent_student_is_treated_as_a_dropped_link(clock):
     assert mgr.snapshot()["current"]["link"] == "down"
     clock.advance(31)
     assert mgr.tick()[-1]["reason"] == "connection"
+
+
+# ---- a second chance ----
+
+def test_a_turn_can_be_reopened_with_a_fresh_countdown(clock):
+    mgr = room(clock, ttl=20)
+    mgr.raise_hand("diya")
+    start(mgr, clock)
+    mgr.transcript("diya", "uh the")  # heard something unclear
+    clock.advance(15)
+    events = mgr.reopen()
+    assert kinds(events) == [("waiting", "diya")]
+    assert mgr.snapshot()["current"]["state"] == WAITING and mgr.snapshot()["current"]["remaining"] == pytest.approx(20)
+    assert mgr.snapshot()["skipped"] == []
+
+
+def test_a_student_gets_only_a_few_second_chances(clock):
+    mgr = room(clock, max_retries=2)
+    mgr.raise_hand("diya")
+    start(mgr, clock)
+    assert kinds(mgr.reopen()) == [("waiting", "diya")]
+    assert kinds(mgr.reopen()) == [("waiting", "diya")]
+    events = mgr.reopen()
+    assert events[-1]["type"] == "turn_ended" and events[-1]["reason"] == "retries"
+    assert mgr.snapshot()["skipped"] == [{"student": "diya", "reason": "retries"}]
+
+
+def test_reopen_with_nobody_speaking_does_nothing(clock):
+    assert room(clock).reopen() == []
+
+
+def test_a_reopened_turn_survives_saving(clock):
+    mgr = room(clock)
+    mgr.raise_hand("diya")
+    start(mgr, clock)
+    mgr.reopen()
+    again = TurnManager.from_dict(mgr.to_dict(), clock=clock)
+    assert again.turn.retries == 1

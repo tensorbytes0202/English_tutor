@@ -5,7 +5,7 @@ from collections import Counter
 
 import pytest
 
-from prompts import SYSTEM_PROMPT, parse_reply
+from core.prompts import SYSTEM_PROMPT, parse_reply
 from training import build, corpus, explain
 
 SIZES = {"train": 1500, "val": 150, "test": 200}

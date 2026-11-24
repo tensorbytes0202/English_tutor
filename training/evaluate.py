@@ -14,8 +14,7 @@ from pathlib import Path
 
 import requests
 
-import config
-from prompts import SYSTEM_PROMPT, parse_reply, user_message
+from core.prompts import SYSTEM_PROMPT, parse_reply, user_message
 
 HERE = Path(__file__).parent
 CONTROLS = ("redirect", "unclear", "english")
@@ -66,7 +65,7 @@ def score(rows, replies):
 
 
 def load(name):
-    path = HERE / "handwritten.jsonl" if name == "handwritten" else Path(config.__file__).parent / "data" / "v2" / f"{name}.jsonl"
+    path = HERE / "handwritten.jsonl" if name == "handwritten" else HERE.parent / "data" / "v2" / f"{name}.jsonl"
     rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
     if name == "handwritten":
         return rows
@@ -110,7 +109,7 @@ def main():
     print(json.dumps(metrics, indent=2))
     for f in failures[:12]:
         print(f"  said {f['said']!r}\n    expected {f['expected']!r}\n    got      {f['got']!r}")
-    out = Path(args.out or Path(config.__file__).parent / "data" / "eval" / f"{re.sub(r'[^A-Za-z0-9.-]+', '_', args.model)}__{args.set}.json")
+    out = Path(args.out or HERE.parent / "data" / "eval" / f"{re.sub(r'[^A-Za-z0-9.-]+', '_', args.model)}__{args.set}.json")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps({"model": args.model, "set": args.set, "metrics": metrics, "failures": failures}, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"Saved {out}")

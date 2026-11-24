@@ -9,45 +9,37 @@ Replies stream as NDJSON events, one per line, so the board can start talking be
 """
 import base64
 import io
-import itertools
 import json
 import os
-import random
 import re
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import requests
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-import auth
-import config
-import voice
-from admin import db
+from admin import auth, db
 from admin.api import router as admin_router
-from lessons import BY_ID, LESSONS
-from tutor import (BASE_MODEL, RIGHT_OPENERS, TEACHER_MODEL, TUNED_MODEL, WRONG_OPENERS, installed_models, stream,
-                   teacher_stream, warm)
+from core import config, providers, safety, voice
+from core.lessons import BY_ID, LESSONS
+from core.prompts import PRAISE, RETRY
+from core.speech_guard import Heard
+from core.tutor import RIGHT_OPENERS, TEACHER_MODEL, WRONG_OPENERS, corrector_model, installed_models, teacher_stream, warm
+from live import api as live_api
+from live import pipeline
+from live.manager import ProcessManager
+from live.tools import real_tools
 
 ROOT = Path(__file__).parent
 LETTERS = "ABCD"
+BOARD = pipeline.Student("board", "student", "mid")  # the board's own sentences are not tied to a named student
+STRIKES = safety.Strikes()
 UNREACHABLE = "I can't reply right now"
-# Said the moment the corrector's first words show whether the sentence was right, before the rest is written.
-PRAISE = ["Perfect sentence! Well done.", "That sentence is spot on.", "Excellent, no mistakes at all.", "Lovely, that is exactly right."]
-RETRY = ["Good try! Here is the corrected sentence.", "Nice effort. Let's fix a couple of things.", "Almost there! Look at the board.", "Good thinking. A small correction for you."]
-
-
-def corrector_model():
-    """Your fine-tuned model once it is installed, the base model until then."""
-    try:
-        return TUNED_MODEL + ":latest" if TUNED_MODEL + ":latest" in installed_models() else BASE_MODEL
-    except requests.RequestException:
-        return BASE_MODEL  # the request itself will then report that Ollama is unreachable
 
 
 def warm_up():
@@ -74,11 +66,15 @@ async def lifespan(app):
         print(f"Admin sign-in is OFF: {err}")
     threading.Thread(target=warm_up, daemon=True).start()
     yield
+    for class_id in list(tutors.tasks):  # leave every live class cleanly
+        await tutors.stop(class_id)
 
 
+tutors = ProcessManager()  # every class's tutor is a process of its own (live/child.py)
 app = FastAPI(title="English smart board", lifespan=lifespan)
 auth.install(app)
 app.include_router(admin_router)
+app.include_router(live_api.make_router(tutors))
 
 
 class Answer(BaseModel):
@@ -104,12 +100,21 @@ def plain_text(chunks):
 
 
 def ndjson(events, headers=None):
-    def lines():
-        for kind, value, *extra in events:
-            event = {"type": kind, "wav": base64.b64encode(value).decode()} if kind == "audio" else {"type": kind, "text": value}
-            if extra:
-                event["tone"] = extra[0]
-            yield json.dumps(event) + "\n"
+    """Stream events (kind, value[, tone]) to the board, one JSON object per line. `events` may be a plain or an async generator."""
+    def encode(kind, value, *extra):
+        event = {"type": kind, "wav": base64.b64encode(value).decode()} if kind == "audio" else {"type": kind, "text": value}
+        if extra:
+            event["tone"] = extra[0]
+        return json.dumps(event) + "\n"
+
+    if hasattr(events, "__aiter__"):
+        async def lines():
+            async for item in events:
+                yield encode(*item)
+    else:
+        def lines():
+            for item in events:
+                yield encode(*item)
     return StreamingResponse(lines(), media_type="application/x-ndjson", headers=headers)
 
 
@@ -117,25 +122,21 @@ def normalize(sentence):
     return " ".join(re.sub(r"[^a-z0-9' ]", " ", sentence.lower()).split())
 
 
-def check_events(sentence, voice_name):
-    """The corrector's reply to the student's own sentence, opened by a short spoken reaction."""
-    speaker = voice.VOICES.get(voice_name)
-    chunks = plain_text(stream(sentence, corrector_model()))
-    head = ""
-    for chunk in chunks:  # the first two letters tell "No mistakes" apart from "Corrected:"
-        head += chunk
-        if len(head.strip()) >= 2:
-            break
-    rest = itertools.chain([head], chunks)
-    if head.startswith(UNREACHABLE):
-        yield from voice.speak_stream(rest)
-        return
-    perfect = head.strip().lower().startswith("no")
-    line = random.choice(PRAISE if perfect else RETRY)
-    yield "say", line, "good" if perfect else "miss"
-    if speaker:
-        yield "audio", voice.speak(line, speaker)
-    yield from voice.speak_stream(rest, None if perfect else speaker, brief=True)
+async def check_events(sentence, voice_name):
+    """A sentence the student typed or said, answered through the same safety checks as a live class."""
+    tools = real_tools(await run_in_threadpool(corrector_model), voice_name)
+    async for e in pipeline.answer(Heard(sentence, True), BOARD, [], tools, STRIKES):
+        if e["type"] == "speech":
+            if e["kind"] == "reaction":
+                yield "say", e["text"], "good" if e["text"] in PRAISE else "miss"
+            elif e["kind"] == "safe":
+                yield "text", e["text"]
+            if e["wav"]:
+                yield "audio", e["wav"]
+        elif e["type"] == "line":
+            yield "text", e["text"] + "\n"
+        elif e["type"] == "alert":
+            print(f"TEACHER ALERT ({e['reason']})", flush=True)
 
 
 @app.get("/api/lessons")
@@ -151,6 +152,12 @@ def status():
         return {"ollama": False}
     return {"ollama": True, "teacher_ready": TEACHER_MODEL in models, "corrector": corrector_model(),
             "voices": list(voice.VOICES)}
+
+
+@app.get("/api/voice-provider")
+async def voice_provider(user=Depends(auth.require_role("admin", "teacher"))):
+    """Which voice engine is chosen, which one actually runs, and whether the experimental Sophon server answers. Staff only."""
+    return await run_in_threadpool(providers.status)
 
 
 @app.post("/api/transcribe")
@@ -202,4 +209,14 @@ def say(speech: Text):
     return ndjson(event for event in events if event[0] == "audio")
 
 
-app.mount("/", StaticFiles(directory=ROOT / "web", html=True), name="board")
+class FreshFiles(StaticFiles):
+    """Pages and scripts are checked with the server every time (a cheap 304 when nothing changed), so an updated page is never
+    shown from a browser's old copy."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+app.mount("/", FreshFiles(directory=ROOT / "web", html=True), name="board")

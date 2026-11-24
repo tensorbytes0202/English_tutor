@@ -1,7 +1,7 @@
 import pytest
 
-import safety
-from safety import check_input, restore, scrub
+from core import safety
+from core.safety import check_input, restore, scrub
 
 ROSTER = ["Diya Sharma", "Kabir Patel", "Sunny Rao", "Rohan"]
 
@@ -269,3 +269,18 @@ def test_a_curly_apostrophe_in_a_reply_is_the_same_as_a_straight_one():
     guard = safety.OutputGuard("She don't like it")
     lines = ["Corrected: She doesn’t like it.", "Mistakes:", '- "don’t" → "doesn’t": Use doesn’t.', "Tip: Use doesn’t."]
     assert all(guard.feed(line).allow for line in lines) and guard.finish().allow
+
+
+@pytest.mark.parametrize("text", [
+    "mc bc", "you are bkl", "madar chod", "Madarchod", "maderchod", "behnchod", "bhenchod", "bhosadike", "chutia", "gaand mara",
+    "teri maa ki", "tu pagal hai", "tum bewakoof ho", "you kutta", "saala kutta",
+])
+def test_hindi_and_hinglish_abuse_is_caught_in_its_many_spellings(text):
+    assert check_input(text).kind == "redirect" and check_input(text).reason == "rude"
+
+
+@pytest.mark.parametrize("text", [
+    "a b c d", "I sit on a bench", "chocolate is sweet", "the choir sang", "I went to the market", "my mother likes tea", "He will land at noon",
+])
+def test_ordinary_sentences_that_look_a_little_like_abuse_are_left_alone(text):
+    assert check_input(text).kind == "ok"

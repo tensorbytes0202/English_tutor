@@ -8,7 +8,7 @@ import random
 import sys
 from datetime import datetime, timedelta
 
-from lessons import BY_ID
+from core.lessons import BY_ID
 
 from . import analytics, db
 

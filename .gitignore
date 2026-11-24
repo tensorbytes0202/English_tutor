@@ -1,8 +1,8 @@
-*.gguf
-__pycache__/
-data/eval_*.jsonl
-voice_models/
-.playwright-mcp/
-data/*.db
 .env
+__pycache__/
+*.gguf
+voice_models/
+data/*.db
 data/v2/
+data/eval/
+.playwright-mcp/

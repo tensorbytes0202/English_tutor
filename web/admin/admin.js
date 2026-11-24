@@ -5,10 +5,11 @@ const ICONS = { // one SVG path each
   calendar: 'M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM3 10h18M8 3v4M16 3v4',
   users: 'M5.8 8a3.2 3.2 0 1 0 6.4 0 3.2 3.2 0 1 0-6.4 0M3 20a6 6 0 0 1 12 0M16 5a3.2 3.2 0 0 1 0 6M18 14.5a6 6 0 0 1 3 5.5',
   board: 'M5 4h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM8 20h8M12 16v4',
+  tests: 'M9 4h6v3H9zM6 6h12v15H6zM9 12h6M9 16h4',
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13', plus: 'M12 5v14M5 12h14',
   out: 'M9 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M16 8l4 4-4 4M20 12H9',
 };
-const NAV = [['classes', 'Classes', 'index.html'], ['calendar', 'Schedule', 'schedule.html'], ['users', 'Students', 'students.html']];
+const NAV = [['classes', 'Classes', 'index.html'], ['calendar', 'Schedule', 'schedule.html'], ['users', 'Students', 'students.html'], ['tests', 'Tests', 'tests.html']];
 const TINTS = ['#FFE3C2', '#D3EBFF', '#D5F2E4', '#FBD9DC', '#E6DEFB', '#FFF0B8'];
 
 function build(node, props, kids) {

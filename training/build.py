@@ -12,7 +12,7 @@ import zlib
 from collections import Counter
 from pathlib import Path
 
-from prompts import OK_REPLY, SYSTEM_PROMPT, user_message
+from core.prompts import OK_REPLY, SYSTEM_PROMPT, user_message
 
 from . import corpus, explain
 
