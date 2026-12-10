@@ -3,10 +3,7 @@ fastapi==0.142.2
 uvicorn==0.54.0
 requests==2.32.5
 python-dotenv==1.2.4
-PyJWT==2.15.1
 numpy==2.2.6
 faster-whisper==1.2.1
 piper-tts==1.8.0
 onnxruntime==1.23.2
-livekit==1.2.0
-livekit-api==1.2.2

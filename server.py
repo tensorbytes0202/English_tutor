@@ -1,4 +1,4 @@
-"""Smart-board classroom: serves the board (web/) and a small API over the tutor model, Whisper and Piper.
+"""Smart board: serves the board (web/) and a small API over the tutor model, Whisper and Piper.
 
     python -m uvicorn server:app --port 7860      then open http://localhost:7860   (add ?debug to see latency)
 
@@ -10,30 +10,24 @@ Replies stream as NDJSON events, one per line, so the board can start talking be
 import base64
 import io
 import json
-import os
 import re
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import requests
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from admin import auth, db
-from admin.api import router as admin_router
-from core import config, providers, safety, voice
+from core import config, pipeline, safety, voice  # noqa: F401  (config loads .env)
 from core.lessons import BY_ID, LESSONS
 from core.prompts import PRAISE, RETRY
 from core.speech_guard import Heard
 from core.tutor import RIGHT_OPENERS, TEACHER_MODEL, WRONG_OPENERS, corrector_model, installed_models, teacher_stream, warm
-from live import api as live_api
-from live import pipeline
-from live.manager import ProcessManager
-from live.tools import real_tools
+from core.tools import real_tools
 
 ROOT = Path(__file__).parent
 LETTERS = "ABCD"
@@ -57,24 +51,11 @@ def warm_up():
 
 @asynccontextmanager
 async def lifespan(app):
-    db.init()
-    try:
-        config.jwt_secret()
-        if auth.bootstrap():
-            print(f"Created the first admin '{os.getenv('ADMIN_USERNAME')}'. Remove ADMIN_PASSWORD from .env now.")
-    except RuntimeError as err:
-        print(f"Admin sign-in is OFF: {err}")
     threading.Thread(target=warm_up, daemon=True).start()
     yield
-    for class_id in list(tutors.tasks):  # leave every live class cleanly
-        await tutors.stop(class_id)
 
 
-tutors = ProcessManager()  # every class's tutor is a process of its own (live/child.py)
 app = FastAPI(title="English smart board", lifespan=lifespan)
-auth.install(app)
-app.include_router(admin_router)
-app.include_router(live_api.make_router(tutors))
 
 
 class Answer(BaseModel):
@@ -123,7 +104,7 @@ def normalize(sentence):
 
 
 async def check_events(sentence, voice_name):
-    """A sentence the student typed or said, answered through the same safety checks as a live class."""
+    """A sentence the student typed or said, answered through the same safety checks as every answer."""
     tools = real_tools(await run_in_threadpool(corrector_model), voice_name)
     async for e in pipeline.answer(Heard(sentence, True), BOARD, [], tools, STRIKES):
         if e["type"] == "speech":
@@ -152,12 +133,6 @@ def status():
         return {"ollama": False}
     return {"ollama": True, "teacher_ready": TEACHER_MODEL in models, "corrector": corrector_model(),
             "voices": list(voice.VOICES)}
-
-
-@app.get("/api/voice-provider")
-async def voice_provider(user=Depends(auth.require_role("admin", "teacher"))):
-    """Which voice engine is chosen, which one actually runs, and whether the experimental Sophon server answers. Staff only."""
-    return await run_in_threadpool(providers.status)
 
 
 @app.post("/api/transcribe")

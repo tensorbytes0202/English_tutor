@@ -1,5 +1,4 @@
-# One container: Ollama serving the tutor model, Whisper and Piper, and the web app. LiveKit runs outside (LiveKit Cloud or
-# your own server): set LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET and JWT_SECRET when you start the container.
+# One container: Ollama serving the tutor model, Whisper and Piper, and the web app.
 FROM ollama/ollama:0.40.6
 
 RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-venv \
@@ -24,8 +23,6 @@ COPY --chown=user core ./core
 RUN python3 -c "from core import voice; voice.warmup()"
 
 COPY --chown=user server.py ./
-COPY --chown=user admin ./admin
-COPY --chown=user live ./live
 COPY --chown=user web ./web
 EXPOSE 7860
 ENTRYPOINT []

@@ -3,10 +3,6 @@
 !server.py
 !core
 !core/**
-!admin
-!admin/**
-!live
-!live/**
 !web
 !web/**
 **/__pycache__

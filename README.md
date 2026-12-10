@@ -1,63 +1,40 @@
 # English Tutor
 
-A spoken English tutor for a school classroom. Students join from their phones with a class code, raise a hand, answer out loud,
-and the tutor replies through the classroom speakers while the board shows the conversation. Teachers run classes, tests and
-reports from an admin portal. The model, speech recognition and the voice all run locally, so there is no per-request API cost.
+A spoken English tutor for a smart board. A student says or types a sentence, the tutor corrects it and explains each mistake, and the
+board shows it and speaks it aloud. The model, speech recognition and the voice all run locally, so there is no per-request API cost.
 
 ```
-phone mic → LiveKit → tutor (Whisper → safety → Qwen3-4B on Ollama → safety → Piper) → LiveKit → classroom speakers + board
+browser mic → Whisper → safety → Qwen3-4B on Ollama → safety → Piper → board (text + speech)
 ```
 
 ## Structure
 
 | Path | What it is |
 |---|---|
-| `server.py` | The web app: pages, the lesson board's API, sign-in, the admin and live-class APIs. Start here. |
-| `core/` | The tutor itself, no web code: `config` (.env), `prompts`, `tutor` (model calls), `safety` (PII scrubbing, rude words, unsafe topics), `speech_guard` (is a transcript trustworthy), `voice` (Whisper and Piper), `lessons` + `lessons.json` |
-| `admin/` | Sign-in (`auth`), the school database (`db`), the admin portal API, analytics, demo data (`seed`) |
-| `live/` | Live classes: turn rules (`turns`), one class's logic (`room`), one answer start to finish (`pipeline`), the LiveKit side (`worker`, `transport`, `tokens`, `listening`), one tutor process per class (`child`, `manager`), its API (`api`) |
+| `server.py` | The web app: serves the board and its small API (transcribe, check, feedback, say, lessons, status). Start here. |
+| `core/` | The tutor itself, no web code: `config` (.env), `prompts`, `tutor` (model calls), `safety` (PII scrubbing, rude words, unsafe topics), `speech_guard` (is a transcript trustworthy), `voice` (Whisper and Piper), `pipeline` (one answer start to finish), `tools` (connects the real Whisper, model and Piper to the pipeline), `lessons` + `lessons.json`, `providers/` (voice engine choice) |
 | `training/` | Making the fine-tuned corrector: data (`corpus`, `explain`, `build`), `finetune.ipynb` (Colab), `Modelfile`, `evaluate` |
-| `web/` | Lesson board (`index.html`), live board (`class/board.html`), student phone page (`join.html`), sign-in, admin portal |
-| `data/` | `school.db` (created on first start) and the training data (`v2/`); neither is committed |
+| `web/` | The board: `index.html`, `board.js`, `board.css` |
+| `voice_models/` | Piper voices (downloaded on first use) |
 
 ## Setup
 
 1. Install [Ollama](https://ollama.com) and the model: `ollama pull hf.co/unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M`
 2. `pip install -r requirements.txt` (Python 3.10+). The first start downloads Whisper `base.en` (~145 MB) and the Piper voices (~63 MB each) into `voice_models/`.
-3. Copy `.env.example` to `.env` and fill it in: a `JWT_SECRET`, the first admin (`ADMIN_USERNAME` / `ADMIN_PASSWORD`, remove the password after the first start) and the LiveKit URL, key and secret.
-4. Optional: `python -m admin.seed` fills the portal with demo classes and students. More staff: `python -m admin.auth create-user --username asha --role teacher`.
+3. Optional: copy `.env.example` to `.env`. It only holds the voice-engine settings.
 
 ## Run
 
 ```
-python -m uvicorn server:app --port 7861
+python -m uvicorn server:app --port 7860
 ```
 
-| Page | For |
-|---|---|
-| http://127.0.0.1:7861/ | Lesson board on the smart board (lessons and free practice) |
-| http://127.0.0.1:7861/class/board.html | Live class: pick the class and a test, press **Start tutor** (it joins in about 20 seconds) |
-| http://127.0.0.1:7861/join.html | Students' phones: class code, their name, Raise my hand, then the mic button |
-| http://127.0.0.1:7861/admin/ | Classes, schedule, students, tests, reports |
-
-Phones only allow the microphone on HTTPS. For a quick test from phones, open a tunnel and use its link plus `/join.html`:
-`cloudflared tunnel --url http://127.0.0.1:7861`
-
-**A turn in a live class:** the tutor calls the student by name, then waits 10 s for them to start; once it hears them they have
-40 s, at most 30 s of speech, and a 1.5 s pause ends the answer. The mic only turns on when the student taps it. In a test the
-tutor judges each answer against the question (right, fix, help or off topic) and moves on after a right or corrected answer.
-
-## LiveKit
-
-LiveKit carries the audio. The app needs `LIVEKIT_URL`, `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` in `.env`.
-
-- **LiveKit Cloud** (what this laptop uses): copy the three values from the project's settings. If two servers (say a laptop and the school) share one project, give each a different `LIVEKIT_ROOM_PREFIX`, or their tutors throw each other out of the room.
-- **Your own server:** download `livekit-server` from https://github.com/livekit/livekit/releases and run `livekit-server --dev` (key `devkey`, secret `secret`, URL `ws://127.0.0.1:7880`). A real deployment needs a config with your own keys, `wss://` behind HTTPS, and ports 7880 TCP, 7881 TCP and 7882 UDP open (TURN on 443 if the school firewall blocks UDP).
+Open http://localhost:7860 (add `?debug` to see latency). Ollama must be running. On start the server loads Whisper, the voices and the
+models in the background, so the first reply can be slow. Browsers only allow the microphone on `localhost` or HTTPS.
 
 ## Production
 
-- `APP_ENV=production` refuses development keys and short secrets; set `COOKIE_SECURE=1` behind HTTPS.
-- `docker build -t english-tutor .` builds one image with Ollama, the model, Whisper, Piper and the app (port 7860). Pass the `.env` values with `docker run --env-file .env -p 7860:7860 english-tutor`.
+- `docker build -t english-tutor .` builds one image with Ollama, the model, Whisper, Piper and the app (port 7860). Run it with `docker run -p 7860:7860 english-tutor`.
 - Piper is GPL-3.0 and each voice has its own licence: check both before commercial use.
 
 ## Lessons
