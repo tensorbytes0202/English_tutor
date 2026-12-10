@@ -12,7 +12,7 @@ browser mic → Whisper → safety → Qwen3-4B on Ollama → safety → Piper �
 | Path | What it is |
 |---|---|
 | `server.py` | The web app: serves the board and its small API (transcribe, check, feedback, say, lessons, status). Start here. |
-| `core/` | The tutor itself, no web code: `config` (.env), `prompts`, `tutor` (model calls), `safety` (PII scrubbing, rude words, unsafe topics), `speech_guard` (is a transcript trustworthy), `voice` (Whisper and Piper), `pipeline` (one answer start to finish), `tools` (connects the real Whisper, model and Piper to the pipeline), `lessons` + `lessons.json`, `providers/` (voice engine choice) |
+| `core/` | The tutor itself, no web code: `config` (.env), `prompts`, `tutor` (model calls), `safety` (PII scrubbing, rude words, unsafe topics), `speech_guard` (is a transcript trustworthy), `voice` (Whisper and Piper), `pipeline` (one answer start to finish), `tools` (connects the real Whisper, model and Piper to the pipeline), `lessons` + `lessons.json` |
 | `training/` | Making the fine-tuned corrector: data (`corpus`, `explain`, `build`), `finetune.ipynb` (Colab), `Modelfile`, `evaluate` |
 | `web/` | The board: `index.html`, `board.js`, `board.css` |
 | `voice_models/` | Piper voices (downloaded on first use) |
@@ -21,7 +21,6 @@ browser mic → Whisper → safety → Qwen3-4B on Ollama → safety → Piper �
 
 1. Install [Ollama](https://ollama.com) and the model: `ollama pull hf.co/unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M`
 2. `pip install -r requirements.txt` (Python 3.10+). The first start downloads Whisper `base.en` (~145 MB) and the Piper voices (~63 MB each) into `voice_models/`.
-3. Optional: copy `.env.example` to `.env`. It only holds the voice-engine settings.
 
 ## Run
 

@@ -42,7 +42,6 @@ Dhyan dene wali baat: **speech tab shuru ho jaati hai jab model abhi likh hi rah
 | `core/` | Tutor ka dimaag, bina web code ke |
 | `core/pipeline.py` | Ek jawab shuru se aakhir tak (safety -> model -> guard -> speak) |
 | `core/tools.py` | Asli Whisper + model + Piper ko pipeline ke format mein jodta hai |
-| `core/providers/` | Voice provider layer (`legacy` default, `sophon` experimental) |
 | `training/` | Fine-tuned corrector model banane ka pipeline |
 | `web/` | Board: `index.html`, `board.js`, `board.css` |
 | `voice_models/` | Piper voices (auto-download) |
@@ -126,19 +125,6 @@ Whisper ek language model hai: chup mein "Thank you for watching" bana deta hai,
 | `fix` | galat sentence ko sahi bolta hai | `answers` accepted list |
 | `speak` | apne words mein open jawab | corrector model |
 
-### `providers/` (naya, experimental Sophon ke liye)
-Purani pipeline ko chheda nahi gaya.
-
-- **`__init__.py`**: `VOICE_PROVIDER` env se choice (`legacy` default, `sophon`). Galat value par warning log hoti hai aur legacy chalta hai. `active()` hamesha legacy deta hai; `sophon` chuna ho to bhi log hota hai ki class legacy se chal rahi hai. `status()` choice, jo asal mein chal raha hai, aur health report karta hai.
-- **`legacy.py`**: Whisper + Qwen + Piper ka sirf health report (Ollama chal raha hai aur model installed hai ya nahi). Kaam wahi `voice.py` / `tutor.py` karte hain.
-- **`sophon.py`**: [Sophon-Realtime](https://github.com/adventists-ai/sophon-realtime) ka **sirf connection test**.
-  - `SOPHON_URL` khali ho, URL galat ho, server na mile, ya key chahiye ho: har case ka saaf message, exception bahar nahi jaata.
-  - `SOPHON_API_KEY` Bearer token ki tarah jaati hai aur response mein kabhi wapas nahi aati.
-  - `/health` aur `/v1/models` try hote hain. **Ye dono Sophon ne document nahi kiye, sirf probes hain.** OK aaye to bhi message kehta hai ki inference verify nahi hua.
-  - Is mein transcribe/speak method jaan-boojhkar nahi hai.
-- **Sophon kyun nahi chalega yahan:** 32B model ko 80 GB NVIDIA GPU chahiye (4B variants ko 24-32 GB). Intel Arc laptop par nahi chalega.
-- Safety, PII scrub, OutputGuard aur turn management Sophon ke raste se bypass nahi hote. Qwen3 hi educational engine rehta hai.
-
 ### `config.py`
 Sirf `.env` load karta hai (asli environment variables jeet'te hain).
 
@@ -174,8 +160,7 @@ Python 3.10+ · FastAPI + Uvicorn · **Ollama** (Qwen3-4B) · **faster-whisper**
 
 1. [Ollama](https://ollama.com) install karo: `ollama pull hf.co/unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M`
 2. `pip install -r requirements.txt`. Pehli baar Whisper `base.en` (~145 MB) aur Piper voices (~63 MB each) download honge.
-3. Optional: `.env.example` ko `.env` banao (sirf `VOICE_PROVIDER`, `SOPHON_URL`, `SOPHON_API_KEY`, `SOPHON_TIMEOUT`). Sophon sirf experimental hai, inke bina sab pehle jaisa chalta hai.
-4. Chalao: `python -m uvicorn server:app --port 7860`, phir http://localhost:7860 kholo.
+3. Chalao: `python -m uvicorn server:app --port 7860`, phir http://localhost:7860 kholo.
 
 Docker: `docker build -t english-tutor .` phir `docker run -p 7860:7860 english-tutor`. **License**: Piper **GPL-3.0** hai aur har voice ka apna license. Commercial use se pehle dono check karo.
 
@@ -192,14 +177,12 @@ Docker: `docker build -t english-tutor .` phir `docker run -p 7860:7860 english-
 **Limitations / pending**
 - Safety word lists "**floor, not ceiling**" hain, school ko extend karni chahiye.
 - Fine-tuned corrector abhi optional hai, base model use ho raha hai.
-- Sophon sirf connection test hai, real model se kabhi verify nahi hua.
 - Koi automated test nahi bacha (tests folder hata diya gaya).
 
 ---
 
 ## 10. Current state (branch status)
 
-Branch: `feature/sophon-experimental-ui-refresh`. LiveKit, segmenter, turns, per-class processes, sign-in, database aur admin portal hata diye gaye hain. Aage ka real-time layer user khud set up karega: `/api/transcribe` (input side) ya `pipeline.answer` (answer side) par plug ho sakta hai.
+LiveKit, segmenter, turns, per-class processes, sign-in, database aur admin portal hata diye gaye hain. Aage ka real-time layer user khud set up karega: `/api/transcribe` (input side) ya `pipeline.answer` (answer side) par plug ho sakta hai.
 
 **Working:** Whisper + Qwen + Piper board (lessons aur free practice).
-**Experimental:** Sophon connection check (`core/providers/sophon.py`).
